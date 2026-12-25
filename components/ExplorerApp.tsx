@@ -21,7 +21,9 @@ import {
 } from "@/lib/speech";
 import { narrationManager } from "@/lib/narration-manager";
 import type { TerrainCards, TerrainLesson, TerrainPoint } from "@/types/terrain";
+import type { FlightRoute } from "@/types/route";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { useSentenceHighlight } from "@/components/useSentenceHighlight";
 import ExplorerHeader from "@/components/explorer/ExplorerHeader";
 import FlyoverBubble from "@/components/explorer/FlyoverBubble";
@@ -41,8 +43,6 @@ import {
   DEFAULT_REGION_ID,
   type Region,
 } from "@/lib/regions";
-import {
-} from "@/components/explorer/helpers";
 import { studyRailGroups } from "@/components/explorer/rail-groups";
 import { journeyCountrySlugsFor, journeyGroupsFor } from "@/components/explorer/journey";
 import { STUDY_INTRO_CONTINENTS, TRAVEL_INTRO_CONTINENTS } from "@/components/explorer/intro-continents";
@@ -50,6 +50,7 @@ import { persistRegion, readStoredRegion } from "@/components/explorer/region-st
 import { useRouteFlight } from "@/components/explorer/useRouteFlight";
 import { useTravelGuide } from "@/components/explorer/useTravelGuide";
 import { useStudyLesson } from "@/components/explorer/useStudyLesson";
+import { buildResourcePath, resolveResourcePath } from "@/lib/resource-routes";
 
 declare global {
   interface Window {
@@ -59,6 +60,12 @@ declare global {
 }
 
 export default function ExplorerApp() {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [initialResource] = useState(() => {
+    const resolution = resolveResourcePath(pathname);
+    return resolution.ok ? resolution.resource : null;
+  });
   const mapRef = useRef<CesiumMapHandle>(null);
   const [activeTerrain, setActiveTerrain] = useState<TerrainPoint | null>(null);
   const [, setDisplayCards] = useState<TerrainCards | null>(null);
@@ -68,18 +75,32 @@ export default function ExplorerApp() {
   const [terrainMode, setTerrainMode] = useState<TerrainMode | null>(null);
   /** 底部航线面板当前聚焦的国家（选某国地形 / 点国家切换时更新）*/
   const [routeCountry, setRouteCountry] = useState<string | null>(null);
-  const [showIntro, setShowIntro] = useState(true);
+  /** URL 选中的航线；与 activeRouteId（正在飞行）分开。 */
+  const [selectedRouteId, setSelectedRouteId] = useState<string | null>(
+    initialResource?.reference.type === "route" ? initialResource.reference.id : null,
+  );
+  const [showIntro, setShowIntro] = useState(!initialResource);
   const [hoveredTerrainId, setHoveredTerrainId] = useState<string | null>(null);
   const [language, setLanguage] = useState<Language>("zh-CN");
   // mode / activeRegion 首帧用 SSR 默认值，挂载后再从 localStorage 恢复
   // （避免 server 默认值与 client 存储值不一致导致 hydration mismatch）
-  const [mode, setMode] = useState<AppMode>("study");
+  const [mode, setMode] = useState<AppMode>(
+    initialResource?.reference.type === "city" || initialResource?.reference.type === "country"
+      ? "travel"
+      : "study",
+  );
   /** 讲解 / 攻略播报：正在合成首段（“准备中”按钮态） */
   const [narrationPreparing, setNarrationPreparing] = useState(false);
   const narrationRef = useRef<ReturnType<typeof createSectionNarration> | null>(null);
-  const [activeRegion, setActiveRegionState] = useState<string>(DEFAULT_REGION_ID);
+  const [activeRegion, setActiveRegionState] = useState<string>(
+    initialResource?.regions[0] ?? DEFAULT_REGION_ID,
+  );
+  /** 用户点击已经执行了飞镜头/播报；URL effect 只消费路径，不重放动作。 */
+  const userNavigationPathsRef = useRef(new Set<string>());
+  const lastAppliedPathRef = useRef<string | null>(null);
 
   useEffect(() => {
+    if (initialResource) return;
     // mode 首帧用 SSR 默认值（study），这里挂载后从 localStorage 恢复真实值——
     // 只能在 effect 里做（server 端无 localStorage），故意不改写成渲染期间判断
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -87,7 +108,22 @@ export default function ExplorerApp() {
     // 只恢复状态、不飞相机（首屏相机飞行约束）
     const stored = readStoredRegion();
     if (stored) setActiveRegionState(stored);
-  }, []);
+  }, [initialResource]);
+
+  const pushUserResourcePath = useCallback(
+    (nextPath: string) => {
+      if (nextPath === pathname) return;
+      userNavigationPathsRef.current.add(nextPath);
+      router.push(nextPath, { scroll: false });
+    },
+    [pathname, router],
+  );
+
+  const replaceWithExplorerRoot = useCallback(() => {
+    if (pathname === "/") return;
+    userNavigationPathsRef.current.add("/");
+    router.replace("/", { scroll: false });
+  }, [pathname, router]);
 
   // 当前区域名称（用于 Header 显示）
   const activeRegionObj = REGIONS.find((r) => r.id === activeRegion);
@@ -223,17 +259,34 @@ export default function ExplorerApp() {
   }, []);
   const {
     travelId, travelSections, travelPlace,
-    speakTravelGuide, stopTravelNarration, clearTravelSelection, handleSelectCity, resetTravelState,
+    speakTravelGuide, stopTravelNarration, clearTravelSelection, handleSelectCity,
+    restoreTravelSelection, resetTravelState,
   } = useTravelGuide({
     mapRef, language, mode, activeRegionName, activeRegionNameEn, narrationRef, isSpeakingRef,
     setNarrationPreparing, setIsSpeaking, startHighlightWithTiming, startHighlightChunkEstimated,
     stopHighlight, flyToCountryOverview, clearStudyPanel,
   });
 
+  const {
+    speakLessonWithHighlight,
+    handleSelectById,
+    handleMapTerrainSelect,
+    restoreStudySelection,
+    cancelStudyRestore,
+  } = useStudyLesson({
+    mapRef, language, mode, activeRegion, activeTerrain, isRouteFlying, narrationRef, narrationCancelledRef,
+    isSpeakingRef, setIsSpeaking, setNarrationPreparing, stopAudio, stopSpeaking, startHighlight,
+    startHighlightWithTiming, startHighlightChunkEstimated, stopHighlight, setActiveTerrain, setDisplayCards,
+    setLesson, setError, setRouteCountry, resetRouteState, onArriveContinent,
+  });
+
   /** 区域切换 — 地球平滑飞向目标区域 */
   const handleRegionChange = useCallback(
     (region: Region) => {
       if (!region) return;
+      cancelStudyRestore();
+      replaceWithExplorerRoot();
+      setSelectedRouteId(null);
       setActiveRegionState(region.id);
       persistRegion(region.id);
       // 取消当前飞行和叙述
@@ -245,6 +298,8 @@ export default function ExplorerApp() {
       setActiveTerrain(null);
       setLesson(null);
       setDisplayCards(null);
+      resetRouteState();
+      clearRouteText();
       resetTravelState();
       narrationCancelledRef.current = false;
 
@@ -257,7 +312,7 @@ export default function ExplorerApp() {
         duration: 3,
       });
     },
-    [resetTravelState],
+    [cancelStudyRestore, replaceWithExplorerRoot, resetRouteState, clearRouteText, resetTravelState],
   );
 
   /** 初始卡片滑动预览 —— 地球飞过去，但不切换 activeRegion */
@@ -292,6 +347,9 @@ export default function ExplorerApp() {
   /** 次区域切换 —— 切到其大洲（若需要）并飞向该次区域地形的重心 */
   const handleSubregionChange = useCallback(
     (geo: { id: string; continentId: string; lon: number; lat: number }) => {
+      cancelStudyRestore();
+      replaceWithExplorerRoot();
+      setSelectedRouteId(null);
       if (geo.continentId !== activeRegion) {
         setActiveRegionState(geo.continentId);
         persistRegion(geo.continentId);
@@ -300,6 +358,10 @@ export default function ExplorerApp() {
       setActiveTerrain(null);
       setLesson(null);
       setDisplayCards(null);
+      stopSpeaking();
+      resetRouteState();
+      clearRouteText();
+      resetTravelState();
       const continent = REGIONS.find((r) => r.id === geo.continentId);
       mapRef.current?.flyToRegion({
         lon: geo.lon,
@@ -308,7 +370,15 @@ export default function ExplorerApp() {
         duration: 2.4,
       });
     },
-    [activeRegion],
+    [
+      activeRegion,
+      cancelStudyRestore,
+      replaceWithExplorerRoot,
+      stopSpeaking,
+      resetRouteState,
+      clearRouteText,
+      resetTravelState,
+    ],
   );
 
 
@@ -340,16 +410,133 @@ export default function ExplorerApp() {
    *  （让侧栏/标签显示对的大洲）没问题，但恢复状态绝不能连带触发一次相机飞行。
    */
 
+  const handleTravelSelectionFromUser = useCallback(
+    (id: string) => {
+      cancelStudyRestore();
+      const isOverview = id.endsWith("-overview");
+      const resourceId = isOverview ? id.replace(/-overview$/, "") : id;
+      const path = buildResourcePath({
+        type: isOverview ? "country" : "city",
+        id: resourceId,
+      });
+      pushUserResourcePath(path);
+      setShowIntro(false);
+      setSelectedRouteId(null);
+      void handleSelectCity(id);
+    },
+    [cancelStudyRestore, handleSelectCity, pushUserResourcePath],
+  );
 
+  const handleTerrainSelectionFromUser = useCallback(
+    (id: string) => {
+      clearTravelSelection();
+      pushUserResourcePath(buildResourcePath({ type: "terrain", id }));
+      setShowIntro(false);
+      setSelectedRouteId(null);
+      handleSelectById(id);
+    },
+    [clearTravelSelection, handleSelectById, pushUserResourcePath],
+  );
 
+  const handleMapTerrainSelectionFromUser = useCallback(
+    (id: string) => {
+      clearTravelSelection();
+      pushUserResourcePath(buildResourcePath({ type: "terrain", id }));
+      setShowIntro(false);
+      setSelectedRouteId(null);
+      handleMapTerrainSelect(id);
+    },
+    [clearTravelSelection, handleMapTerrainSelect, pushUserResourcePath],
+  );
 
+  const handleRouteSelectionFromUser = useCallback(
+    (route: FlightRoute) => {
+      cancelStudyRestore();
+      clearTravelSelection();
+      pushUserResourcePath(buildResourcePath({ type: "route", id: route.id }));
+      setShowIntro(false);
+      setSelectedRouteId(route.id);
+      setRouteCountry(route.depCountry);
+    },
+    [cancelStudyRestore, clearTravelSelection, pushUserResourcePath],
+  );
 
-  const { speakLessonWithHighlight, handleSelectById, handleMapTerrainSelect } = useStudyLesson({
-    mapRef, language, mode, activeRegion, activeTerrain, isRouteFlying, narrationRef, narrationCancelledRef,
-    isSpeakingRef, setIsSpeaking, setNarrationPreparing, stopAudio, stopSpeaking, startHighlight,
-    startHighlightWithTiming, startHighlightChunkEstimated, stopHighlight, setActiveTerrain, setDisplayCards,
-    setLesson, setError, setRouteCountry, resetRouteState, onArriveContinent,
-  });
+  /**
+   * URL 是选中资源的单一真实源。深链、刷新和前进/后退只恢复面板；
+   * 飞镜头、航线飞行与自动播报仍只能由本次会话的真实用户动作触发。
+   */
+  useEffect(() => {
+    const previousPath = lastAppliedPathRef.current;
+    if (previousPath === pathname) return;
+    lastAppliedPathRef.current = pathname;
+
+    // 用户点击的完整动作已在 wrapper 中执行，这里不得再播放一次。
+    if (userNavigationPathsRef.current.delete(pathname)) return;
+
+    if (pathname === "/") {
+      // 首次打开首页保留引导卡；从资源历史返回首页时只清选中态。
+      if (previousPath === null) return;
+      cancelStudyRestore();
+      handleStopRoute();
+      clearTravelSelection();
+      clearStudySelection();
+      labelManager.setFocusedTerrain(null);
+      mapRef.current?.focusTerrain(null);
+      setSelectedRouteId(null);
+      return;
+    }
+
+    const resolved = resolveResourcePath(pathname);
+    if (!resolved.ok) return;
+    const { reference, regions } = resolved.resource;
+    const nextMode: AppMode =
+      reference.type === "city" || reference.type === "country" ? "travel" : "study";
+    // URL 是该交互状态的外部真实源，路径变化时必须同步 React 面板状态。
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setShowIntro(false);
+    setMode(nextMode);
+    setStoredMode(nextMode);
+    const nextRegion = regions[0];
+    if (nextRegion) {
+      setActiveRegionState(nextRegion);
+      persistRegion(nextRegion);
+    }
+
+    if (reference.type === "city" || reference.type === "country") {
+      cancelStudyRestore();
+      handleStopRoute();
+      clearStudySelection();
+      setSelectedRouteId(null);
+      const travelSelectionId =
+        reference.type === "country" ? `${reference.id}-overview` : reference.id;
+      void restoreTravelSelection(travelSelectionId);
+      return;
+    }
+
+    if (reference.type === "terrain") {
+      clearTravelSelection();
+      setSelectedRouteId(null);
+      void restoreStudySelection(reference.id);
+      return;
+    }
+
+    cancelStudyRestore();
+    handleStopRoute();
+    clearTravelSelection();
+    clearStudySelection();
+    labelManager.setFocusedTerrain(null);
+    mapRef.current?.focusTerrain(null);
+    setSelectedRouteId(reference.id);
+    setRouteCountry(getRouteById(reference.id)?.depCountry ?? null);
+  }, [
+    pathname,
+    cancelStudyRestore,
+    handleStopRoute,
+    clearTravelSelection,
+    clearStudySelection,
+    restoreTravelSelection,
+    restoreStudySelection,
+  ]);
 
   /**
    * 左侧目录分组 — 按当前大洲下的国家分栏。
@@ -379,12 +566,21 @@ export default function ExplorerApp() {
 
 
   /** 关闭讲解面板 — 停止播报并清空当前地形 */
-  const closePanel = () => {
+  const closePanel = useCallback(() => {
+    cancelStudyRestore();
     stopSpeaking();
     setActiveTerrain(null);
     setLesson(null);
     setDisplayCards(null);
-  };
+    labelManager.setFocusedTerrain(null);
+    mapRef.current?.focusTerrain(null);
+    replaceWithExplorerRoot();
+  }, [cancelStudyRestore, stopSpeaking, replaceWithExplorerRoot]);
+
+  const closeTravelPanel = useCallback(() => {
+    clearTravelSelection();
+    replaceWithExplorerRoot();
+  }, [clearTravelSelection, replaceWithExplorerRoot]);
 
 
 
@@ -394,12 +590,16 @@ export default function ExplorerApp() {
       // 引导页开着时按钮本应不可点（见 header 的 pointer-events 处理），这里再兜底一次：
       // 任何触发路径都不该在用户看清引导页之前就让相机自己飞走。
       if (showIntroRef.current) return;
+      cancelStudyRestore();
+      replaceWithExplorerRoot();
+      setSelectedRouteId(null);
       setMode(m);
       setStoredMode(m);
       stopSpeaking();
       setActiveTerrain(null);
       setLesson(null);
       setDisplayCards(null);
+      resetRouteState();
       clearRouteText();
       clearTravelSelection();
       const currentAvailable = continentAvailabilities(m).find(
@@ -419,7 +619,17 @@ export default function ExplorerApp() {
         flyToCountryOverview();
       }
     },
-    [mode, activeRegion, flyToCountryOverview, stopSpeaking, clearTravelSelection, clearRouteText],
+    [
+      mode,
+      activeRegion,
+      cancelStudyRestore,
+      replaceWithExplorerRoot,
+      flyToCountryOverview,
+      stopSpeaking,
+      clearTravelSelection,
+      resetRouteState,
+      clearRouteText,
+    ],
   );
 
 
@@ -433,7 +643,7 @@ export default function ExplorerApp() {
           ref={mapRef}
           onTerrainMode={setTerrainMode}
           onTerrainHover={setHoveredTerrainId}
-          onTerrainSelect={mode === "study" ? handleMapTerrainSelect : undefined}
+          onTerrainSelect={mode === "study" ? handleMapTerrainSelectionFromUser : undefined}
           appMode={mode}
         />
         {mode === "study" && (
@@ -442,7 +652,7 @@ export default function ExplorerApp() {
             isRouteFlying={isRouteFlying}
             routeWaypoints={routeFlightLabels}
             flyoverName={flyoverName}
-            onSelect={handleSelectById}
+            onSelect={handleTerrainSelectionFromUser}
             hoveredTerrainId={hoveredTerrainId}
             focusedTerrainId={activeTerrain?.id ?? null}
             activeRegion={activeRegion}
@@ -463,7 +673,7 @@ export default function ExplorerApp() {
             cities={getCitiesForContinent(activeRegion)}
             activeId={travelId}
             language={language}
-            onSelect={handleSelectCity}
+            onSelect={handleTravelSelectionFromUser}
           />
         )}
         {mode === "travel" && (
@@ -514,7 +724,7 @@ export default function ExplorerApp() {
           title={t(mode === "travel" ? "rail.title.travel" : "rail.title", language)}
           groups={mode === "travel" ? travelGroups : railGroups}
           activeId={mode === "travel" ? travelId : (activeTerrain?.id ?? null)}
-          onSelect={mode === "travel" ? handleSelectCity : handleSelectById}
+          onSelect={mode === "travel" ? handleTravelSelectionFromUser : handleTerrainSelectionFromUser}
           searchPlaceholder={t("rail.search", language)}
           noMatchLabel={t("rail.no_match", language)}
           inlineCategories={mode === "travel"}
@@ -566,7 +776,7 @@ export default function ExplorerApp() {
           isRouteFlying
             ? handleStopRoute
             : mode === "travel"
-              ? clearTravelSelection
+              ? closeTravelPanel
               : closePanel
         }
       />
@@ -580,6 +790,8 @@ export default function ExplorerApp() {
           groups={journeyGroups}
           activeCountry={effectiveRouteCountry}
           onCountryChange={setRouteCountry}
+          selectedRouteId={selectedRouteId}
+          onSelectRoute={handleRouteSelectionFromUser}
           activeRouteId={activeRouteId}
           isFlying={isRouteFlying}
           preparing={routePreparing}

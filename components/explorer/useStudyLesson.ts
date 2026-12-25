@@ -69,6 +69,59 @@ export function useStudyLesson(deps: StudyLessonDeps) {
     startHighlightWithTiming, startHighlightChunkEstimated, stopHighlight, setActiveTerrain, setDisplayCards,
     setLesson, setError, setRouteCountry, resetRouteState, onArriveContinent,
   } = deps;
+  /** URL 恢复也会读取异步讲解；只允许最后一次恢复写入面板。 */
+  const restoreRequestRef = useRef(0);
+
+  const terrainPointForId = useCallback(
+    (id: string): TerrainPoint | null => {
+      const existing = getTerrainById(id);
+      if (existing) return existing;
+
+      const entry = getTerrainEntry(id);
+      if (!entry) return null;
+      const feature = CHINA_CORE_FEATURES.find((item) => item.id === id);
+      const featureLesson: TerrainLesson | null = feature?.story
+        ? {
+            seeing: feature.story.seeing,
+            formation: feature.story.formation,
+            observation: feature.story.observation ?? "",
+            history: feature.story.history,
+          }
+        : null;
+      const fallback = featureLesson ?? placeholderLesson(language);
+      return {
+        id: entry.id,
+        name: entry.nameZh,
+        lat: entry.landmark.lat,
+        lon: entry.landmark.lon,
+        elevation: entry.landmark.elevation,
+        category: entry.category as TerrainCategory,
+        type: "scenic",
+        cameraHeight: 0,
+        description: "",
+        flyoverCue: "",
+        cards: { location: "", peak: "", feature: "" },
+        lesson: fallback,
+        facts: [],
+        knowledge: {
+          terrainFeatures: [],
+          formation: [],
+          airplaneViewFeatures: [],
+          historicalTopics: [],
+          cultureTopics: [],
+          climateFeatures: [],
+          interestingFacts: [],
+          visualKeywords: [],
+          recommendedViewingAltitude: "",
+          representativeReason: "",
+          sources: [],
+          lastUpdated: "",
+          confidence: "low",
+        },
+      };
+    },
+    [language],
+  );
 
   const speakText = useCallback(
     async (text: string, onPlaying?: () => void): Promise<void> => {
@@ -367,6 +420,7 @@ export function useStudyLesson(deps: StudyLessonDeps) {
   /** 统一选择入口（侧边栏 + 地图标签都走这里）*/
   const handleSelectById = useCallback(
     (id: string) => {
+      restoreRequestRef.current += 1;
       const ent = getTerrainEntry(id);
       if (ent?.country) setRouteCountry(ent.country);
       const xj = getTerrainById(id);
@@ -394,6 +448,57 @@ export function useStudyLesson(deps: StudyLessonDeps) {
     [handleSelectTerrain, handleSelectFeature, setRouteCountry]
   );
 
+  /**
+   * 从 canonical URL、刷新或前进/后退恢复地形面板。
+   * 只恢复选中态和内容；不飞镜头、不播报，不把历史导航伪装成用户点击。
+   */
+  const restoreStudySelection = useCallback(
+    async (id: string): Promise<boolean> => {
+      const terrain = terrainPointForId(id);
+      if (!terrain) return false;
+      const request = ++restoreRequestRef.current;
+
+      narrationCancelledRef.current = true;
+      narrationQueue.cancel();
+      mapRef.current?.stopFlight();
+      resetRouteState();
+      stopSpeaking();
+      setError(null);
+
+      const entry = getTerrainEntry(id);
+      if (entry?.country) setRouteCountry(entry.country);
+      labelManager.setFocusedTerrain(id);
+      mapRef.current?.focusTerrain(id);
+
+      const effectiveLesson =
+        (await resolveLesson(id, language, {
+          nameZh: terrain.name,
+          fallback: terrain.lesson,
+        })) ?? terrain.lesson ?? placeholderLesson(language);
+      if (restoreRequestRef.current !== request) return false;
+
+      setActiveTerrain({ ...terrain, lesson: effectiveLesson });
+      setDisplayCards(terrain.cards);
+      setLesson(effectiveLesson);
+      setError(null);
+      narrationCancelledRef.current = false;
+      return true;
+    },
+    [
+      language,
+      terrainPointForId,
+      narrationCancelledRef,
+      mapRef,
+      resetRouteState,
+      stopSpeaking,
+      setActiveTerrain,
+      setDisplayCards,
+      setLesson,
+      setError,
+      setRouteCountry,
+    ],
+  );
+
   /** 地图上直接点某地形 — 若属于其它大洲，先切过去再选中 */
   const handleMapTerrainSelect = useCallback(
     (id: string) => {
@@ -405,6 +510,10 @@ export function useStudyLesson(deps: StudyLessonDeps) {
     },
     [activeRegion, handleSelectById, onArriveContinent]
   );
+
+  const cancelStudyRestore = useCallback(() => {
+    restoreRequestRef.current += 1;
+  }, []);
 
   // 学习模式同理：打开着一篇讲解时切语言，原来只有标题跟着换、正文与播报都停在旧语言
   const prevStudyLanguageRef = useRef(language);
@@ -429,6 +538,7 @@ export function useStudyLesson(deps: StudyLessonDeps) {
   }, [language]);
 
   return {
-    speakLessonWithHighlight, handleSelectById, handleMapTerrainSelect,
+    speakLessonWithHighlight, handleSelectById, handleMapTerrainSelect, restoreStudySelection,
+    cancelStudyRestore,
   };
 }

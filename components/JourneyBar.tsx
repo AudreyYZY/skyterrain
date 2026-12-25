@@ -20,6 +20,9 @@ interface JourneyBarProps {
   activeCountry: string | null;
   /** 传 null 表示「全部」*/
   onCountryChange: (slug: string | null) => void;
+  /** URL / 面板当前选中的航线（不等于正在飞行） */
+  selectedRouteId: string | null;
+  onSelectRoute: (route: FlightRoute) => void;
   activeRouteId: string | null;
   isFlying: boolean;
   preparing: boolean;
@@ -37,6 +40,8 @@ export default function JourneyBar({
   groups,
   activeCountry,
   onCountryChange,
+  selectedRouteId,
+  onSelectRoute,
   activeRouteId,
   isFlying,
   preparing,
@@ -46,7 +51,6 @@ export default function JourneyBar({
   const en = language === "en-US";
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const allRoutes = useMemo(
     () => groups.flatMap((g) => [...g.domestic, ...g.international]),
@@ -54,18 +58,9 @@ export default function JourneyBar({
   );
   const totalCount = allRoutes.length;
 
-  // 飞行中 → 选中项跟随当前航线；列表变化后若选中项已不在列表里则清掉。
-  // 在渲染期间比较代替 effect+setState（避免多一次级联渲染，见 react-hooks/set-state-in-effect）
-  if (activeRouteId && selectedId !== activeRouteId) {
-    setSelectedId(activeRouteId);
-  }
-  if (selectedId && !allRoutes.some((r) => r.id === selectedId)) {
-    setSelectedId(null);
-  }
-
   if (totalCount === 0) return null;
 
-  const selected = allRoutes.find((r) => r.id === selectedId) ?? null;
+  const selected = allRoutes.find((r) => r.id === selectedRouteId) ?? null;
   const flyingThis = selected && activeRouteId === selected.id && (isFlying || preparing);
   const nameOf = (r: FlightRoute) => (en ? r.nameEn ?? r.name : r.name);
 
@@ -75,7 +70,7 @@ export default function JourneyBar({
   const multiCountry = shownGroups.length > 1;
 
   const pickRoute = (r: FlightRoute) => {
-    setSelectedId(r.id);
+    onSelectRoute(r);
     setQuery("");
     setOpen(false);
   };
@@ -93,7 +88,7 @@ export default function JourneyBar({
         onClick={() => pickRoute(route)}
         className={[
           "flex w-full flex-col rounded-lg border p-2.5 text-left transition-colors",
-          route.id === selectedId
+          route.id === selectedRouteId
             ? "border-[color:var(--accent-line)] bg-[color:var(--accent-soft)]"
             : "border-[color:var(--hairline)] bg-white/[0.02] hover:bg-white/[0.05]",
         ].join(" ")}

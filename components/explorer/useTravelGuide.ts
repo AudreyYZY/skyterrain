@@ -102,6 +102,7 @@ export function useTravelGuide(deps: TravelGuideDeps) {
   }, [stopHighlight, narrationRef, setIsSpeaking, setNarrationPreparing]);
 
   const clearTravelSelection = useCallback(() => {
+    latestTravelRequestRef.current = null;
     narrationRef.current?.cancel();
     narrationRef.current = null;
     setNarrationPreparing(false);
@@ -147,6 +148,31 @@ export function useTravelGuide(deps: TravelGuideDeps) {
     [language, travelNameOf, flyToCountryOverview, speakTravelGuide, stopHighlight, narrationRef, mapRef, clearStudyPanel],
   );
 
+  /**
+   * 从 URL / 浏览器历史恢复旅游资源。这不是一次新的用户选择：
+   * 只恢复面板与选中态，严禁飞镜头或自动播报。
+   */
+  const restoreTravelSelection = useCallback(
+    async (id: string) => {
+      latestTravelRequestRef.current = id;
+      narrationRef.current?.cancel();
+      narrationRef.current = null;
+      setNarrationPreparing(false);
+      setIsSpeaking(false);
+      stopSpeech();
+      stopHighlight();
+
+      const guide = await resolveTravelGuide(id, language);
+      if (!guide || latestTravelRequestRef.current !== id) return false;
+      setTravelId(id);
+      setTravelPlace({ id, name: travelNameOf(id) });
+      setTravelSections(travelGuideToSections(guide, language));
+      clearStudyPanel();
+      return true;
+    },
+    [language, travelNameOf, narrationRef, setNarrationPreparing, setIsSpeaking, stopHighlight, clearStudyPanel],
+  );
+
   const prevTravelLanguageRef = useRef(language);
   useEffect(() => {
     const languageChanged = prevTravelLanguageRef.current !== language;
@@ -169,6 +195,7 @@ export function useTravelGuide(deps: TravelGuideDeps) {
 
   /** 切大洲时只清状态（播报由调用方统一停） */
   const resetTravelState = useCallback(() => {
+    latestTravelRequestRef.current = null;
     setTravelId(null);
     setTravelSections(null);
     setTravelPlace(null);
@@ -176,6 +203,7 @@ export function useTravelGuide(deps: TravelGuideDeps) {
 
   return {
     travelId, travelSections, travelPlace,
-    speakTravelGuide, stopTravelNarration, clearTravelSelection, handleSelectCity, resetTravelState,
+    speakTravelGuide, stopTravelNarration, clearTravelSelection, handleSelectCity, restoreTravelSelection,
+    resetTravelState,
   };
 }
