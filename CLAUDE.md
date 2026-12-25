@@ -5,6 +5,12 @@
 
 ---
 
+## 工程规范与项目记忆（必读）
+
+任何修改前必须先阅读 [`docs/engineering-change-standard.md`](docs/engineering-change-standard.md)
+和 [`docs/project-status-and-roadmap.md`](docs/project-status-and-roadmap.md)。前者是默认强制的变更规范，
+后者是不依赖对话记忆的唯一项目进展台账。修改状态、架构、内容或部署后必须同步更新台账。
+
 ## 加内容走固定流程，不要临时决定要跑什么（2026-09-18 立）
 
 **[`docs/content-pipeline.md`](docs/content-pipeline.md) 是「加一批城市 / 地形 / 航线」的唯一流程定义**，
