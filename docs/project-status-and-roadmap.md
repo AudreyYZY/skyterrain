@@ -2,13 +2,13 @@
 
 > 审计日期：2026-12-25
 >
-> 最后更新：2026-12-25（资源路由、内容仓库/API、Supabase 基础和最终回归验证）
+> 最后更新：2026-12-25（GitHub `main` 与三个本地 linked worktree 同步）
 >
 > 本文是项目持续更新台账。每次代码、内容、部署或架构变化都必须更新“最后更新”和对应状态，不要依赖聊天记录保存项目记忆。
 
 ## 一、当前结论
 
-项目已经具备规模化的地形、城市、航线内容、双语讲解、Cesium 地图、TTS 和 CI 质量防线；线上站点可访问，主线构建和最近部署成功。本地工作区已经完成第一阶段的资源 URL、浏览器历史恢复、统一内容仓库、只读 API 和 Supabase schema，但这些修改仍是**本地未提交状态**，线上站点和 GitHub 主线尚未获得这些能力。
+项目已经具备规模化的地形、城市、航线内容、双语讲解、Cesium 地图、TTS 和 CI 质量防线。第一阶段的资源 URL、浏览器历史恢复、统一内容仓库、只读 API 和 Supabase schema 已提交并快进同步到 GitHub `main`；主要本地目录和两个 linked worktree 也已更新到同一主线内容。新主线的线上部署仍须单独验证，不能仅凭 Git push 宣称生产已更新。
 
 本地实现解决了“点击资源但 URL 不变”的核心交互缺陷，也建立了后端迁移所需的边界；它并不等于生产数据库已经上线。当前 UI 的地图对象仍以静态注册表为运行时来源，Supabase 项目、环境变量、数据导入、生产切换、编辑审核后台和远程 TTS 缓存仍待完成。
 
@@ -16,16 +16,16 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| 用户指定旧目录 | `flight-geography-explorer`，`feat/terrain-chile`，HEAD `a9dc1bf`，工作区干净但落后 `origin/main` 约 630 个提交；冻结，不作为开发基线 |
-| 当前工作区 | `skyterrain-local-worktree`，分支 `local/resource-routing-backend-foundation`，基线 HEAD `8655fcb`；全部新改动均未提交、未推送 |
-| GitHub 主线 | [`main`](https://github.com/AudreyYZY/skyterrain)，HEAD [`dfbd5eb`](https://github.com/AudreyYZY/skyterrain/commit/dfbd5eb4a5cc7e2e22c78cda36b8c9411ef9b7c2)，最后主线更新 2026-09-24 |
-| 线上 | [skyterrain.cc](https://www.skyterrain.cc) HTTP 200，最近正式部署成功 |
+| 主要本地目录 | `flight-geography-explorer` 已从失效的 `feat/terrain-chile` 切回 `main`，跟踪 `origin/main` |
+| linked worktree | `skyterrain-local-worktree` 的 `local/resource-routing-backend-foundation` 与 `fge-b8` 的 `local/fge-b8-main-sync` 均跟踪 `origin/main`，内容与主目录一致 |
+| GitHub 主线 | [`main`](https://github.com/AudreyYZY/skyterrain) 已包含城市批次 #326–#328，以及 `e01d2cc`、`b5e2000`、`dd67b81` 三个架构提交和本次同步台账 |
+| 线上 | [skyterrain.cc](https://www.skyterrain.cc) 推送前最近检查为 HTTP 200；新主线部署状态待本轮结束后核验 |
 | 当前本地校验内容量 | 1,402 个地形、978 个城市、53 个国家概览、303 条航线 |
-| 远程变更纪律 | 本轮及后续未获明确授权时不推送、不合并、不发布 |
+| 远程变更纪律 | 2026-12-25 用户明确授权本次 GitHub 快进与本地同步；未来仍需明确授权才能推送、合并或发布 |
 
 ## 三、已解决或已落地
 
-### 本地已完成、尚未进入 GitHub/线上
+### 已进入 GitHub `main`，线上待验证
 
 - 已建立四类 canonical 资源路径：`/travel/city/<id>`、`/travel/country/<id>`、`/study/terrain/<id>`、`/route/<id>`。
 - 城市、国家概览、地形和航线现在可直接打开、刷新、分享，并通过浏览器前进/后退恢复面板；无效 ID 显示资源级 404。
@@ -45,22 +45,20 @@
 - CI/build 基础门禁已落地：[PR #134](https://github.com/AudreyYZY/skyterrain/pull/134)。
 - Issue [#310](https://github.com/AudreyYZY/skyterrain/issues/310) 的代码问题已由 `c51b63f` 解决（报告支持 `--only-new`/`--base`/`--ids`），但 Issue 仍应清理关闭。
 
-## 四、尚未合并但已通过检查的工作
-
-按顺序处理：
+## 四、2026-12-25 已并入主线的内容批次
 
 1. [PR #326](https://github.com/AudreyYZY/skyterrain/pull/326)：中国批次 12，新增 8 城市；
 2. [PR #327](https://github.com/AudreyYZY/skyterrain/pull/327)：中国批次 13，新增 3 城市，基于 #326；
 3. [PR #328](https://github.com/AudreyYZY/skyterrain/pull/328)：中国批次 14，新增 6 城市，基于 #327。
 
-三者 CI/预览部署成功，合并后城市数预计约 978。不能跳过堆叠顺序直接把 #328 当独立 PR 合并。[PR #325](https://github.com/AudreyYZY/skyterrain/pull/325) 只记录远程 TTS 缓存缺口，并未完成对象存储部署。
+三者此前 CI/预览部署成功；本轮将包含全部 17 个批次提交的线性历史快进到 `main` 后，GitHub 已自动把三个 PR 标记为 merged。当前校验城市数为 978。[PR #325](https://github.com/AudreyYZY/skyterrain/pull/325) 仍只记录远程 TTS 缓存缺口，并未完成对象存储部署。
 
 ## 五、未解决问题台账
 
 ### 架构和产品问题
 
-- 资源 URL、动态页面和可靠 404 已在本地完成，但尚未提交、部署；线上仍然只有旧的单页行为。
-- `ContentRepository`、只读 API 和数据库 schema 已在本地完成，但生产 Supabase 尚未创建/配置，数据库尚无导入数据，UI 地图层也尚未从 API/数据库读取。
+- 资源 URL、动态页面和可靠 404 已进入 GitHub `main`，但生产部署与线上深链行为仍待核验。
+- `ContentRepository`、只读 API 和数据库 schema 已进入 GitHub `main`，但生产 Supabase 尚未创建/配置，数据库尚无导入数据，UI 地图层也尚未从 API/数据库读取。
 - 尚无 CMS、草稿/审核/发布后台、编辑权限、迁移 parity 报告、feature flag 生产演练和回滚验证。
 - TTS 仍依赖本地磁盘缓存和可选远程读取；远程缓存尚未配置，长英文段可能触发约 13 秒超时（Issue [#311](https://github.com/AudreyYZY/skyterrain/issues/311)）。
 
@@ -87,12 +85,12 @@
 ### P0：恢复可持续协作（立即）
 
 - 以本工作区或从最新 `main` 建立的新工作区为唯一开发基线。
-- 按 #326 → #327 → #328 处理待合并成果；合并前后同步更新本台账。
+- #326 → #327 → #328 已进入 `main`；继续以 978 城市作为后续批次基线。
 - 关闭已解决的 #310。
 - 优先修复 #315；复查 #173、#298，再处理 #294、#290 和航班资料问题。
 - 给每项修改登记负责人、分支、测试和部署状态。
 
-### P1：资源级 URL（本地完成，待审查/提交/部署）
+### P1：资源级 URL（已提交 `main`，待线上验证）
 
 建立稳定的 canonical URL：
 
@@ -105,11 +103,11 @@
 
 已用 Next App Router 动态路由和共享 explorer layout 实现，resolver 统一校验 `type/id`，无效 ID 返回 404。直接打开、刷新、前进/后退和无副作用恢复已由 E2E 覆盖；移动端专项视觉回归仍应在部署前补做。
 
-### P2：统一数据访问层（基础接口本地完成）
+### P2：统一数据访问层（基础接口已提交 `main`）
 
 已增加 `ContentRepository`，静态实现可解析全部现有资源，并暴露统一只读 API。下一步是让更多 UI 消费仓库/API，而不是直接读取国家注册表；补齐来源、核验状态、更新时间、版本等统一字段及 API/页面 parity 测试。
 
-### P3：混合迁移到 Postgres（schema/adaptor 本地完成，真实迁移未开始）
+### P3：混合迁移到 Postgres（schema/adaptor 已提交，真实迁移未开始）
 
 本地已提供 Supabase schema、RLS 与 PostgREST adaptor。仍需创建 Supabase 项目、配置密钥、编写可重复导入脚本，并优先迁移易过期字段：航班/机场状态、来源和核验记录、更新时间、城市 POI；之后再迁移正文。必须保留静态回退，并在 feature flag 切换前完成 ID/计数/关键字段 parity 和回滚演练。
 
@@ -119,9 +117,9 @@
 
 ## 七、当前交接状态
 
-- 本台账、工程规范、资源路由、仓库/API 与数据库基础均已写入当前工作区，尚未提交、推送或部署。
+- 本台账、工程规范、资源路由、仓库/API 与数据库基础均已提交并推送到 GitHub `main`；主要本地目录和两个 linked worktree 已同步到相同主线内容。
 - 任何后续修改必须遵守 [`engineering-change-standard.md`](engineering-change-standard.md)。
 - 本轮验证结果：`npm run check:resource-routes`、`npm run check:content-repository`、`npm run typecheck`、`npm run lint`、`npm run build`、`npm run check` 全部退出码 0；新资源路由 E2E 4/4、既有 smoke E2E 4/4 通过。
 - 新工作区首次执行浏览器测试前要运行 `npm run copy-cesium`（`public/cesium` 是忽略的生成资产）；缺失该目录会造成测试启动失败，不代表业务代码回归。
-- 下一步建议：先审查当前未提交 diff；用户明确授权后再拆分提交。随后创建 Supabase、实现导入/parity/feature flag，并完成远程 TTS 缓存与到期事实复核。
+- 下一步建议：先核验 GitHub Actions/Vercel 与线上四类资源深链，再创建 Supabase、实现导入/parity/feature flag，并完成远程 TTS 缓存与到期事实复核。
 - 每次接手都先运行 `git status --short --branch`，确认工作区、分支、HEAD 和未提交文件，再阅读本台账和 `docs/content-pipeline.md`。
